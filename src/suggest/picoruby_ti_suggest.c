@@ -1,4 +1,5 @@
 #include "picoruby_ti_suggest.h"
+#include "picoruby_ti_prism.h"
 #include "picoruby_ti_arena.h"
 #include "picoruby_ti_builtin.h"
 #include "picoruby_ti_context.h"
@@ -11,13 +12,13 @@
 #include <string.h>
 
 typedef struct {
-  const uint8_t *expected_end;
+  size_t expected_end;  /* byte offset in the source */
   const pm_node_t *target;
   size_t target_length;
 } SuggestTargetSearch;
 
 typedef struct {
-  const uint8_t *cursor;
+  size_t cursor;  /* byte offset in the source */
   const pm_class_node_t *target;
   size_t target_length;
 } EnclosingClassSearch;
@@ -71,25 +72,32 @@ find_suggest_prefix(
 }
 
 static bool
-find_enclosing_class_on_visit(const pm_node_t *node, void *data) {
+find_enclosing_class_on_visit_descend(const pm_node_t *node, void *data) {
   EnclosingClassSearch *search = data;
 
   if (PM_NODE_TYPE(node) != PM_CLASS_NODE)
     return true;
 
-  if (node->location.start > search->cursor ||
-      node->location.end < search->cursor) {
+  size_t node_end = (size_t)node->location.start + node->location.length;
+  if (node->location.start > search->cursor || node_end < search->cursor) {
 
     return true;
   }
 
-  size_t length = (size_t)(node->location.end - node->location.start);
+  size_t length = node->location.length;
   if (!search->target || length < search->target_length) {
     search->target = (const pm_class_node_t *)node;
     search->target_length = length;
   }
 
   return true;
+}
+
+/* Prism 2 visitors answer where the walk goes next; this one answers whether
+   to descend into the node's children. */
+static pm_visit_result_t
+find_enclosing_class_on_visit(const pm_node_t *node, void *data) {
+  return find_enclosing_class_on_visit_descend(node, data) ? PM_VISIT_DESCEND : PM_VISIT_SKIP;
 }
 
 /* Track the class enclosing the cursor so receiverless lookups, an explicit
@@ -103,7 +111,7 @@ ti_set_enclosing_class_at_cursor(
 ) {
 
   EnclosingClassSearch class_search = {
-    .cursor = context->source + cursor_byte_offset,
+    .cursor = (size_t)cursor_byte_offset,
     .target = NULL,
     .target_length = 0,
   };
@@ -132,13 +140,13 @@ ti_set_enclosing_class_at_cursor(
 }
 
 static bool
-find_suggest_target_on_visit(const pm_node_t *node, void *data) {
+find_suggest_target_on_visit_descend(const pm_node_t *node, void *data) {
   SuggestTargetSearch *search = data;
 
-  if (node->location.end != search->expected_end)
+  if ((size_t)node->location.start + node->location.length != search->expected_end)
     return true;
 
-  size_t length = (size_t)(node->location.end - node->location.start);
+  size_t length = node->location.length;
 
   if (!search->target || length < search->target_length) {
     search->target = node;
@@ -146,6 +154,13 @@ find_suggest_target_on_visit(const pm_node_t *node, void *data) {
   }
 
   return true;
+}
+
+/* Prism 2 visitors answer where the walk goes next; this one answers whether
+   to descend into the node's children. */
+static pm_visit_result_t
+find_suggest_target_on_visit(const pm_node_t *node, void *data) {
+  return find_suggest_target_on_visit_descend(node, data) ? PM_VISIT_DESCEND : PM_VISIT_SKIP;
 }
 
 static int
@@ -696,7 +711,7 @@ ti_collect_suggestions_at_cursor(
   }
 
   SuggestTargetSearch search = {
-    .expected_end = context->source + dot_offset,
+    .expected_end = (size_t)dot_offset,
     .target = NULL,
     .target_length = 0,
   };
@@ -808,9 +823,12 @@ ti_fill_suggestions_at_cursor(
     return 0;
   }
 
+  /* Prism 2: the tree lives in an arena, given back in one piece. */
+  pm_arena_t arena = { 0 };
   pm_parser_t parser;
 
   pm_parser_init(
+    &arena,
     &parser,
     (const uint8_t *)source_bytes,
     (size_t)source->source_byte_length,
@@ -820,7 +838,8 @@ ti_fill_suggestions_at_cursor(
   pm_node_t *root = pm_parse(&parser);
 
   if (!root) {
-    pm_parser_free(&parser);
+    pm_parser_cleanup(&parser);
+    pm_arena_cleanup(&arena);
     return 0;
   }
 
@@ -834,8 +853,8 @@ ti_fill_suggestions_at_cursor(
     ti_collect_suggestions_at_cursor(&context, root, cursor_byte_offset, out);
   }
 
-  pm_node_destroy(&parser, root);
-  pm_parser_free(&parser);
+  pm_parser_cleanup(&parser);
+  pm_arena_cleanup(&arena);
 
   if (context.failed || ti_did_arena_overflow()) {
     memset(out, 0, sizeof(*out));

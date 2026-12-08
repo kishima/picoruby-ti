@@ -1,4 +1,5 @@
 #include "picoruby_ti_eval_handlers.h"
+#include "picoruby_ti_prism.h"
 #include "picoruby_ti_builtin.h"
 #include "picoruby_ti_define_info.h"
 #include "picoruby_ti_t.h"

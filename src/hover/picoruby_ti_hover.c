@@ -6,7 +6,7 @@
 #include "picoruby_ti_suggest.h"
 #include "picoruby_ti_t_frame.h"
 #include "picoruby_ti_type.h"
-#include <prism.h>
+#include "picoruby_ti_prism.h"
 #include <string.h>
 
 typedef struct {
@@ -18,7 +18,7 @@ typedef struct {
 } TiHoverSearch;
 
 static bool
-find_hover_target_on_visit(const pm_node_t *node, void *data) {
+find_hover_target_on_visit_descend(const pm_node_t *node, void *data) {
   TiHoverSearch *search = data;
   pm_constant_id_t name = 0;
   pm_location_t location = node->location;
@@ -85,8 +85,8 @@ find_hover_target_on_visit(const pm_node_t *node, void *data) {
     return true;
   }
 
-  int start = (int)(location.start - search->source);
-  int end = (int)(location.end - search->source);
+  int start = (int)location.start;
+  int end = (int)(location.start + location.length);
 
   if (search->cursor_byte_offset < start || search->cursor_byte_offset >= end)
     return true;
@@ -99,6 +99,13 @@ find_hover_target_on_visit(const pm_node_t *node, void *data) {
     search->call = (const pm_call_node_t *)node;
 
   return false;
+}
+
+/* Prism 2 visitors answer where the walk goes next; this one answers whether
+   to descend into the node's children. */
+static pm_visit_result_t
+find_hover_target_on_visit(const pm_node_t *node, void *data) {
+  return find_hover_target_on_visit_descend(node, data) ? PM_VISIT_DESCEND : PM_VISIT_SKIP;
 }
 
 int
@@ -133,9 +140,12 @@ ti_find_hover_at_cursor(
     return 0;
   }
 
+  /* Prism 2: the tree lives in an arena, given back in one piece. */
+  pm_arena_t arena = { 0 };
   pm_parser_t parser;
 
   pm_parser_init(
+    &arena,
     &parser,
     (const uint8_t *)source_bytes,
     (size_t)source->source_byte_length,
@@ -144,7 +154,8 @@ ti_find_hover_at_cursor(
 
   pm_node_t *root = pm_parse(&parser);
   if (!root) {
-    pm_parser_free(&parser);
+    pm_parser_cleanup(&parser);
+    pm_arena_cleanup(&arena);
     return 0;
   }
 
@@ -169,7 +180,7 @@ ti_find_hover_at_cursor(
     memset(&suggestions, 0, sizeof(suggestions));
 
     int method_name_end_byte_offset =
-      (int)(search.call->message_loc.end - context.source);
+      (int)(search.call->message_loc.start + search.call->message_loc.length);
 
     ti_collect_suggestions_at_cursor(
       &context,
@@ -235,8 +246,8 @@ ti_find_hover_at_cursor(
     }
   }
 
-  pm_node_destroy(&parser, root);
-  pm_parser_free(&parser);
+  pm_parser_cleanup(&parser);
+  pm_arena_cleanup(&arena);
 
   return out->found;
 }

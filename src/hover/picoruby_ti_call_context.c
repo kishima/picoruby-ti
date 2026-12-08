@@ -3,7 +3,7 @@
 #include "picoruby_ti_context.h"
 #include "picoruby_ti_eval.h"
 #include "picoruby_ti_suggest.h"
-#include <prism.h>
+#include "picoruby_ti_prism.h"
 #include <string.h>
 
 typedef struct {
@@ -26,9 +26,9 @@ call_argument_span(
   int *out_end
 ) {
 
-  if (call->opening_loc.start == NULL) return false;
+  if (!TI_LOC_PRESENT(call->opening_loc)) return false;
 
-  int start = (int)(call->opening_loc.end - search->source);
+  int start = (int)(call->opening_loc.start + call->opening_loc.length);
   int end = search->source_length;
 
   /* An unfinished call still gets a closing location, standing in for the
@@ -37,12 +37,12 @@ call_argument_span(
      closing location that really is a ")" ends the argument list -- otherwise
      the list runs to the end of what has been written so far. */
   if (
-    call->closing_loc.start != NULL &&
-    call->closing_loc.start < search->source + search->source_length &&
-    *call->closing_loc.start == ')'
+    TI_LOC_PRESENT(call->closing_loc) &&
+    call->closing_loc.start < (uint32_t)search->source_length &&
+    search->source[call->closing_loc.start] == ')'
   ) {
 
-    end = (int)(call->closing_loc.start - search->source);
+    end = (int)call->closing_loc.start;
   }
 
   if (start < 0 || end < start) return false;
@@ -56,7 +56,7 @@ call_argument_span(
 /* Depth-first, keeping the last match: an inner call is visited after the
    outer one that contains it, so the innermost call wins. */
 static bool
-find_call_on_visit(const pm_node_t *node, void *data) {
+find_call_on_visit_descend(const pm_node_t *node, void *data) {
   TiCallSearch *search = data;
 
   if (PM_NODE_TYPE(node) != PM_CALL_NODE) return true;
@@ -76,6 +76,13 @@ find_call_on_visit(const pm_node_t *node, void *data) {
   }
 
   return true;
+}
+
+/* Prism 2 visitors answer where the walk goes next; this one answers whether
+   to descend into the node's children. */
+static pm_visit_result_t
+find_call_on_visit(const pm_node_t *node, void *data) {
+  return find_call_on_visit_descend(node, data) ? PM_VISIT_DESCEND : PM_VISIT_SKIP;
 }
 
 /* Which argument the cursor sits on: the commas between the opening
@@ -243,9 +250,12 @@ ti_find_call_context(
     return 0;
   }
 
+  /* Prism 2: the tree lives in an arena, given back in one piece. */
+  pm_arena_t arena = { 0 };
   pm_parser_t parser;
 
   pm_parser_init(
+    &arena,
     &parser,
     (const uint8_t *)source_bytes,
     (size_t)source->source_byte_length,
@@ -254,7 +264,8 @@ ti_find_call_context(
 
   pm_node_t *root = pm_parse(&parser);
   if (!root) {
-    pm_parser_free(&parser);
+    pm_parser_cleanup(&parser);
+    pm_arena_cleanup(&arena);
     return 0;
   }
 
@@ -282,7 +293,7 @@ ti_find_call_context(
     memset(&suggestions, 0, sizeof(suggestions));
 
     int method_name_end_byte_offset =
-      (int)(search.call->message_loc.end - context.source);
+      (int)(search.call->message_loc.start + search.call->message_loc.length);
 
     ti_collect_suggestions_at_cursor(
       &context,
@@ -335,8 +346,8 @@ ti_find_call_context(
     }
   }
 
-  pm_node_destroy(&parser, root);
-  pm_parser_free(&parser);
+  pm_parser_cleanup(&parser);
+  pm_arena_cleanup(&arena);
 
   return out->found;
 }

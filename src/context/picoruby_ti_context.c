@@ -1,4 +1,5 @@
 #include "picoruby_ti_context.h"
+#include "picoruby_ti_prism.h"
 #include "picoruby_ti_name.h"
 
 int

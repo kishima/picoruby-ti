@@ -1,4 +1,5 @@
 #include "picoruby_ti_class.h"
+#include "picoruby_ti_prism.h"
 #include "picoruby_ti_builtin_database.h"
 #include "picoruby_ti_define_info.h"
 #include "picoruby_ti_t.h"
@@ -15,7 +16,7 @@ ti_eval_class(TiContext *context, const pm_class_node_t *class_node) {
   }
 
   uint16_t define_row =
-    ti_calculate_row(context, class_node->base.location.start);
+    ti_calculate_row(context, TI_LOC_START(context->source, class_node->base.location));
 
   TiDefineInfo *define_info = ti_set_define_info(name_id, 0, define_row, 1);
 

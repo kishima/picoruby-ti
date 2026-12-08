@@ -1,7 +1,7 @@
 #ifndef PICORUBY_TI_NAME_H
 #define PICORUBY_TI_NAME_H
 
-#include <prism.h>
+#include "picoruby_ti_prism.h"
 #include <stdint.h>
 
 #define TI_NAME_CAPACITY 512

@@ -1,4 +1,5 @@
 #include "picoruby_ti_diagnostic.h"
+#include "picoruby_ti_prism.h"
 #include "picoruby_ti_arena.h"
 #include "picoruby_ti_context.h"
 #include "picoruby_ti_eval.h"
@@ -25,10 +26,8 @@ ti_add_diagnostic(
   TiDiagnostic *diagnostic =
     &context->diagnostics->items[context->diagnostics->count++];
 
-  diagnostic->start_byte_offset =
-    (int)(location.start - context->source);
-  diagnostic->end_byte_offset =
-    (int)(location.end - context->source);
+  diagnostic->start_byte_offset = (int)location.start;
+  diagnostic->end_byte_offset = (int)(location.start + location.length);
 
   size_t message_byte_length = strlen(message);
 

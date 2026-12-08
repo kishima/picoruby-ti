@@ -1,4 +1,5 @@
 #include "picoruby_ti_def.h"
+#include "picoruby_ti_prism.h"
 #include "picoruby_ti_define_info.h"
 #include "picoruby_ti_eval.h"
 #include "picoruby_ti_rescue.h"
@@ -54,7 +55,7 @@ ti_eval_def(TiContext *context, const pm_def_node_t *def_node) {
   }
 
   uint16_t define_row =
-    ti_calculate_row(context, def_node->base.location.start);
+    ti_calculate_row(context, TI_LOC_START(context->source, def_node->base.location));
 
   TiDefineInfo *define_info =
     ti_set_define_info(name_id, context->current_class_name_id, define_row, 0);

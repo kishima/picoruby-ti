@@ -1,4 +1,5 @@
 #include "picoruby_ti_eval.h"
+#include "picoruby_ti_prism.h"
 #include "picoruby_ti_arena.h"
 #include "picoruby_ti_bind.h"
 #include "picoruby_ti_builtin.h"
@@ -21,7 +22,7 @@ new_builtin_t(uint8_t class_id) {
   return ti_new_t(class_id, 0, 0);
 }
 
-static bool eval_on_visit(const pm_node_t *node, void *data);
+static pm_visit_result_t eval_on_visit(const pm_node_t *node, void *data);
 
 void
 ti_eval_node(TiContext *context, const pm_node_t *node) {
@@ -197,7 +198,7 @@ ti_eval_expression(TiContext *context, const pm_node_t *node, int depth) {
 }
 
 static bool
-eval_on_visit(const pm_node_t *node, void *data) {
+eval_on_visit_descend(const pm_node_t *node, void *data) {
   TiContext *context = data;
 
   if (context->failed)
@@ -285,6 +286,13 @@ eval_on_visit(const pm_node_t *node, void *data) {
   return !context->failed;
 }
 
+/* Prism 2 visitors answer where the walk goes next; this one answers whether
+   to descend into the node's children. */
+static pm_visit_result_t
+eval_on_visit(const pm_node_t *node, void *data) {
+  return eval_on_visit_descend(node, data) ? PM_VISIT_DESCEND : PM_VISIT_SKIP;
+}
+
 static int
 ti_initialize_evaluation(void) {
   ti_reset_arena();
@@ -320,9 +328,12 @@ ti_evaluate_source(
   if (source->source)
     source_bytes = source->source;
 
+  /* Prism 2: the tree lives in an arena, given back in one piece. */
+  pm_arena_t arena = { 0 };
   pm_parser_t parser;
 
   pm_parser_init(
+    &arena,
     &parser,
     (const uint8_t *)source_bytes,
     (size_t)source->source_byte_length,
@@ -332,7 +343,8 @@ ti_evaluate_source(
   pm_node_t *root = pm_parse(&parser);
 
   if (!root) {
-    pm_parser_free(&parser);
+    pm_parser_cleanup(&parser);
+    pm_arena_cleanup(&arena);
     return 0;
   }
 
@@ -346,8 +358,8 @@ ti_evaluate_source(
 
   pm_visit_node(root, eval_on_visit, &context);
 
-  pm_node_destroy(&parser, root);
-  pm_parser_free(&parser);
+  pm_parser_cleanup(&parser);
+  pm_arena_cleanup(&arena);
 
   return !context.failed;
 }
