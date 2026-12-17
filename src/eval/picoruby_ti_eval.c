@@ -16,6 +16,7 @@
 #include "picoruby_ti_square_bracket.h"
 #include "picoruby_ti_t.h"
 #include "picoruby_ti_t_frame.h"
+#include <string.h>
 
 static uint16_t
 new_builtin_t(uint8_t class_id) {
@@ -309,12 +310,15 @@ ti_initialize_evaluation(void) {
   return 1;
 }
 
-static int
-ti_evaluate_source(
-  const TiSource *source,
-  int round,
-  TiDiagnosticList *diagnostics
-) {
+int
+ti_parse_tree(TiTree *tree, const TiSource *source) {
+  if (!tree)
+    return 0;
+
+  if (tree->source == source && tree->root)
+    return 1;
+
+  ti_release_tree(tree);
 
   if (
     !source || source->source_byte_length < 0 ||
@@ -329,49 +333,76 @@ ti_evaluate_source(
     source_bytes = source->source;
 
   /* Prism 2: the tree lives in an arena, given back in one piece. */
-  pm_arena_t arena = { 0 };
-  pm_parser_t parser;
-
   pm_parser_init(
-    &arena,
-    &parser,
+    &tree->arena,
+    &tree->parser,
     (const uint8_t *)source_bytes,
     (size_t)source->source_byte_length,
     NULL
   );
 
-  pm_node_t *root = pm_parse(&parser);
+  tree->root = pm_parse(&tree->parser);
 
-  if (!root) {
-    pm_parser_cleanup(&parser);
-    pm_arena_cleanup(&arena);
+  if (!tree->root) {
+    pm_parser_cleanup(&tree->parser);
+    pm_arena_cleanup(&tree->arena);
+    memset(tree, 0, sizeof(*tree));
     return 0;
   }
 
+  tree->source = source;
+
+  return 1;
+}
+
+void
+ti_release_tree(TiTree *tree) {
+  if (!tree || !tree->root)
+    return;
+
+  pm_parser_cleanup(&tree->parser);
+  pm_arena_cleanup(&tree->arena);
+  memset(tree, 0, sizeof(*tree));
+}
+
+static int
+ti_evaluate_source(
+  const TiSource *source,
+  int round,
+  TiDiagnosticList *diagnostics,
+  TiTree *tree
+) {
+
+  if (!ti_parse_tree(tree, source))
+    return 0;
+
+  const char *source_bytes = "";
+
+  if (source->source)
+    source_bytes = source->source;
+
   TiContext context = {
-    .parser = &parser,
+    .parser = &tree->parser,
     .source = (const uint8_t *)source_bytes,
     .source_length = (size_t)source->source_byte_length,
     .round = round,
     .diagnostics = diagnostics,
   };
 
-  pm_visit_node(root, eval_on_visit, &context);
-
-  pm_parser_cleanup(&parser);
-  pm_arena_cleanup(&arena);
+  pm_visit_node(tree->root, eval_on_visit, &context);
 
   return !context.failed;
 }
 
 int
-ti_evaluate_sources(
+ti_evaluate_sources_keeping_tree(
   const TiSourceList *sources,
-  TiDiagnosticList *diagnostics
+  TiDiagnosticList *diagnostics,
+  TiTree *tree
 ) {
 
   if (
-    !sources || !sources->items || sources->count <= 0 ||
+    !tree || !sources || !sources->items || sources->count <= 0 ||
     !ti_initialize_evaluation()
   ) {
     return 0;
@@ -388,7 +419,8 @@ ti_evaluate_sources(
         !ti_evaluate_source(
           &sources->items[source_index],
           round,
-          source_diagnostics
+          source_diagnostics,
+          tree
         )
       ) {
         return 0;
@@ -397,4 +429,20 @@ ti_evaluate_sources(
   }
 
   return !ti_did_arena_overflow();
+}
+
+int
+ti_evaluate_sources(
+  const TiSourceList *sources,
+  TiDiagnosticList *diagnostics
+) {
+
+  TiTree tree;
+  memset(&tree, 0, sizeof(tree));
+
+  int result = ti_evaluate_sources_keeping_tree(sources, diagnostics, &tree);
+
+  ti_release_tree(&tree);
+
+  return result;
 }

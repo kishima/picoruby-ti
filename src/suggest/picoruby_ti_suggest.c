@@ -816,35 +816,28 @@ ti_fill_suggestions_at_cursor(
   if (
     (!source->source && source->source_byte_length > 0) ||
     cursor_byte_offset < 0 ||
-    cursor_byte_offset > source->source_byte_length ||
-    !ti_evaluate_sources(sources, NULL)
+    cursor_byte_offset > source->source_byte_length
   ) {
 
     return 0;
   }
 
-  /* Prism 2: the tree lives in an arena, given back in one piece. */
-  pm_arena_t arena = { 0 };
-  pm_parser_t parser;
+  /* The evaluation rounds and the walk at the cursor share one parse. */
+  TiTree tree;
+  memset(&tree, 0, sizeof(tree));
 
-  pm_parser_init(
-    &arena,
-    &parser,
-    (const uint8_t *)source_bytes,
-    (size_t)source->source_byte_length,
-    NULL
-  );
-
-  pm_node_t *root = pm_parse(&parser);
-
-  if (!root) {
-    pm_parser_cleanup(&parser);
-    pm_arena_cleanup(&arena);
+  if (
+    !ti_evaluate_sources_keeping_tree(sources, NULL, &tree) ||
+    !ti_parse_tree(&tree, source)
+  ) {
+    ti_release_tree(&tree);
     return 0;
   }
 
+  pm_node_t *root = tree.root;
+
   TiContext context = {
-    .parser = &parser,
+    .parser = &tree.parser,
     .source = (const uint8_t *)source_bytes,
     .source_length = (size_t)source->source_byte_length,
   };
@@ -853,8 +846,7 @@ ti_fill_suggestions_at_cursor(
     ti_collect_suggestions_at_cursor(&context, root, cursor_byte_offset, out);
   }
 
-  pm_parser_cleanup(&parser);
-  pm_arena_cleanup(&arena);
+  ti_release_tree(&tree);
 
   if (context.failed || ti_did_arena_overflow()) {
     memset(out, 0, sizeof(*out));
