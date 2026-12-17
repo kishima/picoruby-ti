@@ -31,17 +31,31 @@ ti_get_constant(const TiContext *context, pm_constant_id_t constant_id) {
   );
 }
 
+/* The parser already holds where every line starts, so the row is a binary
+   search over those offsets rather than a count of the newlines from the
+   start of the source, which grew with the document on every definition. */
 uint16_t
 ti_calculate_row(const TiContext *context, const uint8_t *location) {
 
-  uint16_t row = 1;
+  size_t offset = 0;
 
-  for (const uint8_t *cursor = context->source;
-       cursor < location && cursor < context->source + context->source_length;
-       cursor++) {
-    if (*cursor == '\n' && row < UINT16_MAX)
-      row++;
-  }
+  if (location > context->source)
+    offset = (size_t)(location - context->source);
 
-  return row;
+  if (offset > context->source_length)
+    offset = context->source_length;
+
+  int32_t row = pm_line_offset_list_line(
+    &context->parser->line_offsets,
+    (uint32_t)offset,
+    1
+  );
+
+  if (row < 1)
+    return 1;
+
+  if (row > UINT16_MAX)
+    return UINT16_MAX;
+
+  return (uint16_t)row;
 }
